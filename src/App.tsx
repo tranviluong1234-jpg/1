@@ -47,6 +47,7 @@ import {
   fetchDetailedRainForecast,
   requestAecMicrophone,
   setCustomWakeWordRuntime,
+  setGlobalTingEnabled,
   stripAccentsLower,
 } from './utils/assistantEngine';
 import {
@@ -1052,6 +1053,9 @@ export default function App() {
     }
 
     const vv = window.visualViewport;
+    let baselineHeight = Math.max(window.innerHeight, vv?.height || 0);
+    let nativeKbVisible = false;
+    let nativeKbDp = 0;
     let scrollTimer: number | null = null;
     const scrollFocusedFieldIntoView = () => {
       const el = document.activeElement as HTMLElement | null;
@@ -1076,43 +1080,73 @@ export default function App() {
         } catch {
           // Ignore older WebView scrollIntoView option errors
         }
-      }, 140);
+      }, 150);
     };
 
     const syncKeyboardOffset = () => {
-      if (!vv) {
-        setKeyboardOffset(0);
-        return;
+      const currentH = Math.max(window.innerHeight, vv?.height || 0);
+      if (!nativeKbVisible && currentH > baselineHeight) {
+        baselineHeight = currentH;
       }
-      const gap = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)));
-      const nextOffset = gap > 40 ? gap : 0;
+      const vvGap = vv ? Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop))) : 0;
+      const winGap = Math.max(0, Math.round(baselineHeight - currentH));
+      const nativeGap = nativeKbVisible ? Math.max(180, Math.round(nativeKbDp)) : 0;
+      const gap = Math.max(vvGap, winGap, nativeGap);
+      const nextOffset = gap > 72 ? gap : 0;
       setKeyboardOffset(nextOffset);
       if (nextOffset > 100) {
         scrollFocusedFieldIntoView();
       }
     };
     const handleFocusIn = () => {
+      syncKeyboardOffset();
       scrollFocusedFieldIntoView();
     };
     vv?.addEventListener('resize', syncKeyboardOffset);
     vv?.addEventListener('scroll', syncKeyboardOffset);
-    window.addEventListener('resize', syncBarHeight);
+    window.addEventListener('resize', () => {
+      syncBarHeight();
+      syncKeyboardOffset();
+    });
     document.addEventListener('focusin', handleFocusIn, true);
 
+    let kbHandle: { remove: () => Promise<void> } | null = null;
+    let kbCancelled = false;
+    const kbBridge = getBridge();
+    if (kbBridge?.addListener) {
+      void kbBridge
+        .addListener('nativeKeyboardChange', (payload: { visible?: boolean; heightDp?: number }) => {
+          nativeKbVisible = Boolean(payload?.visible);
+          nativeKbDp = typeof payload?.heightDp === 'number' ? payload.heightDp : 0;
+          syncKeyboardOffset();
+        })
+        .then((h) => {
+          if (kbCancelled) {
+            void h.remove().catch(() => {});
+          } else {
+            kbHandle = h;
+          }
+        })
+        .catch(() => {});
+    }
+
     return () => {
+      kbCancelled = true;
       ro?.disconnect();
       if (scrollTimer !== null) window.clearTimeout(scrollTimer);
       vv?.removeEventListener('resize', syncKeyboardOffset);
       vv?.removeEventListener('scroll', syncKeyboardOffset);
       window.removeEventListener('resize', syncBarHeight);
       document.removeEventListener('focusin', handleFocusIn, true);
+      void kbHandle?.remove().catch(() => {});
     };
   }, []);
 
-  // Keep runtime wake-word parser in sync on both Web and Android
+  // Keep runtime wake-word & ting sound preference in sync on both Web and Android
   useEffect(() => {
     setCustomWakeWordRuntime(settings.customWakeWord);
-  }, [settings.customWakeWord]);
+    setGlobalTingEnabled(settings.tingSoundEnabled !== false);
+  }, [settings.customWakeWord, settings.tingSoundEnabled]);
 
   // Sync Lock-Screen Assistant, wakeMicEnabled & custom wake word config ONLY after appReady
   useEffect(() => {
@@ -1129,6 +1163,8 @@ export default function App() {
         sensitivityBoost: settings.micSensitivityBoostPercent ?? 0,
         minNoiseDb: settings.noiseFilterMinDb ?? 40,
         customWakeWord: settings.customWakeWord?.trim() || 'OK trợ lý',
+        tingSoundEnabled: settings.tingSoundEnabled !== false,
+        pocketSensorEnabled: settings.pocketSensorEnabled === true,
       })
       .catch(() => {});
     if (isNativeAndroid()) {
@@ -1148,6 +1184,8 @@ export default function App() {
     settings.noiseFilterMinDb,
     settings.shakeAndPowerFallbackEnabled,
     settings.customWakeWord,
+    settings.tingSoundEnabled,
+    settings.pocketSensorEnabled,
   ]);
 
   // Sync monitored packages to Android NotificationReaderService ONLY after appReady
@@ -1646,6 +1684,7 @@ export default function App() {
             severity: 'success',
             title: 'Đã có mạng trở lại',
             message: msg,
+            durationMs: 2500,
           });
         }
       }
@@ -3402,11 +3441,9 @@ export default function App() {
             : undefined
         }
         className={`flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y lg:overflow-visible max-w-7xl w-full mx-auto px-3 md:px-6 ${
-          settings.weatherAlertEnabled
-            ? 'pt-[max(56px,calc(env(safe-area-inset-top)+48px))]'
-            : activeTab === 'assistant'
-              ? 'pt-2 sm:pt-3'
-              : 'pt-2.5 sm:pt-3.5'
+          activeTab === 'assistant'
+            ? 'pt-[max(14px,calc(env(safe-area-inset-top)+8px))]'
+            : 'pt-[max(16px,calc(env(safe-area-inset-top)+10px))]'
         } lg:py-7 ${
           tabSlideDir === 'left'
             ? 'tab-slide-left'
@@ -3927,12 +3964,12 @@ export default function App() {
         />
       </main>
 
-      {/* Mobile / Tablet 9-Tab Liquid Glass Bottom Bar — aligned horizontal baseline, 32px icons, 55px center circle +12px */}
+      {/* Mobile / Tablet 9-Tab Liquid Glass Bottom Bar — aligned horizontal baseline, zero label clipping */}
       <nav
         ref={bottomNavRef}
         style={{ position: 'fixed', left: 0, right: 0, bottom: 0 }}
         aria-hidden={keyboardOffset > 100}
-        className={`lg:hidden z-40 min-h-[78px] bg-white/80 text-slate-900 backdrop-blur-2xl border-t border-white/85 rounded-t-[24px] shadow-[0_-8px_32px_rgba(79,70,229,0.16),inset_0_1.5px_1px_rgba(255,255,255,0.9)] px-[2px] pt-[5px] pb-[max(5px,env(safe-area-inset-bottom))] transition-transform duration-150 overflow-visible ${
+        className={`lg:hidden z-40 min-h-[82px] bg-white/84 text-slate-900 backdrop-blur-2xl border-t border-white/85 rounded-t-[24px] shadow-[0_-8px_32px_rgba(79,70,229,0.16),inset_0_1.5px_1px_rgba(255,255,255,0.9)] px-[3px] pt-[4px] pb-[max(6px,env(safe-area-inset-bottom))] transition-transform duration-150 overflow-visible ${
           keyboardOffset > 100 ? 'translate-y-full pointer-events-none' : 'translate-y-0'
         }`}
       >
@@ -3942,7 +3979,7 @@ export default function App() {
             const isCenterAssistant = tab.id === 'assistant';
             const flexWeightClass =
               tab.id === 'notifications'
-                ? 'flex-[1.42_1_0%]'
+                ? 'flex-[1.46_1_0%]'
                 : tab.id === 'customers'
                   ? 'flex-[1.08_1_0%]'
                   : isCenterAssistant
@@ -3955,15 +3992,15 @@ export default function App() {
                   key={tab.id}
                   type="button"
                   onClick={() => handleSelectTab(tab.id)}
-                  className={`${flexWeightClass} min-w-0 h-[70px] relative flex flex-col items-center justify-start pt-[6px] gap-[3px] px-[2px] rounded-2xl cursor-pointer transition-all duration-300 ${
+                  className={`${flexWeightClass} min-w-0 h-[74px] relative flex flex-col items-center justify-start pt-[4px] gap-[3px] px-[2px] rounded-2xl cursor-pointer transition-all duration-300 ${
                     active
                       ? 'bg-gradient-to-b from-purple-500/18 via-violet-500/12 to-fuchsia-400/18 border border-purple-400/75 shadow-[0_0_14px_rgba(126,34,206,0.34)]'
                       : 'border border-transparent hover:bg-white/40'
                   }`}
                 >
-                  <span className="relative h-[32px] w-[55px] flex items-end justify-center shrink-0">
+                  <span className="relative h-[30px] w-[54px] flex items-end justify-center shrink-0">
                     <span
-                      className={`absolute bottom-0 left-1/2 -translate-x-1/2 w-[55px] h-[55px] rounded-full flex items-center justify-center transition-all duration-300 bg-gradient-to-br from-indigo-600 via-purple-600 to-fuchsia-600 border-2 border-purple-200/95 shadow-[0_0_20px_rgba(147,51,234,0.82),0_8px_18px_rgba(88,28,135,0.48)] ${
+                      className={`absolute bottom-0 left-1/2 -translate-x-1/2 w-[54px] h-[54px] rounded-full flex items-center justify-center transition-all duration-300 bg-gradient-to-br from-indigo-600 via-purple-600 to-fuchsia-600 border-2 border-purple-200/95 shadow-[0_0_20px_rgba(147,51,234,0.82),0_8px_18px_rgba(88,28,135,0.48)] ${
                         active
                           ? 'ring-2 ring-purple-300 shadow-[0_0_26px_rgba(126,34,206,0.95),0_10px_22px_rgba(88,28,135,0.55)]'
                           : ''
@@ -3977,7 +4014,7 @@ export default function App() {
                     </span>
                   </span>
                   <span
-                    className={`text-[11px] leading-[1.06] tracking-[-0.03em] text-center whitespace-nowrap ${
+                    className={`text-[10.5px] leading-[1.08] tracking-[-0.03em] text-center whitespace-nowrap ${
                       active
                         ? 'font-bold text-[#581c87]'
                         : 'font-semibold text-slate-800'
@@ -3994,14 +4031,14 @@ export default function App() {
                 key={tab.id}
                 type="button"
                 onClick={() => handleSelectTab(tab.id)}
-                className={`${flexWeightClass} min-w-0 h-[70px] flex flex-col items-center justify-start pt-[6px] gap-[3px] px-[2px] rounded-2xl cursor-pointer transition-all duration-300 ${
+                className={`${flexWeightClass} min-w-0 h-[74px] flex flex-col items-center justify-start pt-[4px] gap-[3px] px-[2px] rounded-2xl cursor-pointer transition-all duration-300 ${
                   active
                     ? 'bg-gradient-to-b from-purple-500/20 via-violet-500/15 to-fuchsia-400/20 backdrop-blur-md border border-purple-400/80 shadow-[0_0_16px_rgba(126,34,206,0.42),inset_0_1px_1px_rgba(255,255,255,0.85)]'
                     : 'border border-transparent hover:bg-white/40'
                 }`}
               >
                 <span
-                  className={`h-[32px] w-[32px] rounded-xl flex items-center justify-center shrink-0 transition-all duration-300 ${
+                  className={`h-[30px] w-[30px] rounded-xl flex items-center justify-center shrink-0 transition-all duration-300 ${
                     active
                       ? 'ring-2 ring-purple-700/85 shadow-[0_0_12px_rgba(126,34,206,0.58)]'
                       : ''
@@ -4014,7 +4051,7 @@ export default function App() {
                   />
                 </span>
                 <span
-                  className={`text-[11px] tracking-[-0.035em] leading-[1.06] text-center whitespace-normal break-words max-w-full ${
+                  className={`text-[10.5px] tracking-[-0.035em] leading-[1.08] text-center whitespace-normal break-words max-w-full ${
                     active
                       ? 'font-bold text-[#581c87]'
                       : 'font-semibold text-slate-800'
@@ -4429,6 +4466,9 @@ export default function App() {
                     depositMethod: ord.depositMethod,
                     remainingMethod: ord.remainingMethod,
                     shippingFee: ord.shippingFee,
+                    shippingPayer: ord.shippingPayer,
+                    shippingPaymentMethod: ord.shippingPaymentMethod,
+                    paymentShipping: ord.paymentShipping,
                     deliveryDate: ord.deliveryDate,
                     bankId: ord.bankId,
                     bankName: ord.bankName,

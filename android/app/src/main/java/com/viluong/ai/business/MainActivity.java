@@ -144,6 +144,8 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private int lastImeBottomPx = -1;
+
     private void configureRealSystemBars() {
         try {
             Window window = getWindow();
@@ -160,6 +162,13 @@ public class MainActivity extends BridgeActivity {
                     Insets imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
                     int bottom = Math.max(sysInsets.bottom, imeInsets.bottom);
                     view.setPadding(sysInsets.left, sysInsets.top, sysInsets.right, bottom);
+                    boolean imeVisible = imeInsets.bottom > Math.max(sysInsets.bottom + 48, 100);
+                    if (imeInsets.bottom != lastImeBottomPx) {
+                        lastImeBottomPx = imeInsets.bottom;
+                        float density = getResources().getDisplayMetrics().density;
+                        int heightDp = density > 0f ? Math.round(imeInsets.bottom / density) : imeInsets.bottom;
+                        ViLuongBridgePlugin.emitNativeKeyboardChange(imeVisible, heightDp);
+                    }
                     return WindowInsetsCompat.CONSUMED;
                 });
                 ViewCompat.requestApplyInsets(contentView);

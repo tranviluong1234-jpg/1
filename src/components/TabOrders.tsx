@@ -70,6 +70,9 @@ interface OrderDraftState {
   depositStr: string;
   depositMethod: PaymentMethod;
   shippingStr: string;
+  shippingPayer?: 'customer' | 'owner';
+  shippingPaymentMethod?: PaymentMethod;
+  paymentShipping?: PaymentDetail;
   remainingStr: string;
   isRemainingManuallyEdited: boolean;
   remainingMethod: RemainingMethod;
@@ -150,6 +153,9 @@ export interface OrderPrefill {
   depositMethod?: PaymentMethod;
   remainingMethod?: RemainingMethod;
   shippingFee?: number;
+  shippingPayer?: 'customer' | 'owner';
+  shippingPaymentMethod?: PaymentMethod;
+  paymentShipping?: PaymentDetail;
   deliveryDate?: string;
   bankId?: string;
   bankName?: string;
@@ -250,6 +256,15 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
     initialDraft?.depositMethod ?? 'cash'
   );
   const [shippingStr, setShippingStr] = useState(initialDraft?.shippingStr ?? '');
+  const [shippingPayer, setShippingPayer] = useState<'customer' | 'owner'>(
+    initialDraft?.shippingPayer ?? 'customer'
+  );
+  const [shippingPaymentMethod, setShippingPaymentMethod] = useState<PaymentMethod>(
+    initialDraft?.shippingPaymentMethod ?? 'cash'
+  );
+  const [paymentShipping, setPaymentShipping] = useState<PaymentDetail | undefined>(
+    initialDraft?.paymentShipping
+  );
   const [remainingStr, setRemainingStr] = useState(initialDraft?.remainingStr ?? '');
   const [isRemainingManuallyEdited, setIsRemainingManuallyEdited] = useState<boolean>(
     Boolean(initialDraft?.isRemainingManuallyEdited)
@@ -473,6 +488,9 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
       depositStr,
       depositMethod,
       shippingStr,
+      shippingPayer,
+      shippingPaymentMethod,
+      paymentShipping,
       remainingStr,
       isRemainingManuallyEdited,
       remainingMethod,
@@ -500,6 +518,9 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
     depositStr,
     depositMethod,
     shippingStr,
+    shippingPayer,
+    shippingPaymentMethod,
+    paymentShipping,
     remainingStr,
     isRemainingManuallyEdited,
     remainingMethod,
@@ -531,6 +552,9 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
     setTotalPriceStr('');
     setDepositStr('');
     setShippingStr('');
+    setShippingPayer('customer');
+    setShippingPaymentMethod('cash');
+    setPaymentShipping(undefined);
     setRemainingStr('');
     setIsRemainingManuallyEdited(false);
     setDepositMethod('cash');
@@ -571,6 +595,9 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
             ? formatMoneyInput(prefill.shippingFee)
             : ''
         );
+        setShippingPayer(prefill.shippingPayer || 'customer');
+        setShippingPaymentMethod(prefill.shippingPaymentMethod || 'cash');
+        setPaymentShipping(prefill.paymentShipping);
         setWarranty(prefill.warranty || '');
         setNotes(prefill.notes || '');
       } else {
@@ -588,6 +615,11 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
         if (prefill.shippingFee !== undefined) {
           setShippingStr(prefill.shippingFee > 0 ? formatMoneyInput(prefill.shippingFee) : '');
         }
+        if (prefill.shippingPayer !== undefined) setShippingPayer(prefill.shippingPayer);
+        if (prefill.shippingPaymentMethod !== undefined) {
+          setShippingPaymentMethod(prefill.shippingPaymentMethod);
+        }
+        if (prefill.paymentShipping !== undefined) setPaymentShipping(prefill.paymentShipping);
         if (prefill.warranty !== undefined) setWarranty(prefill.warranty);
         if (prefill.notes !== undefined) setNotes(prefill.notes);
       }
@@ -635,7 +667,8 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
       const initTotal = prefill.totalPrice ?? 0;
       const initShip = prefill.shippingFee ?? 0;
       const initDep = prefill.depositAmount ?? 0;
-      const autoRem = computeOrderRemaining(initTotal, initShip, initDep);
+      const initPayer = prefill.shippingPayer || 'customer';
+      const autoRem = computeOrderRemaining(initTotal, initShip, initDep, initPayer);
       if (prefill.paymentRemaining && prefill.paymentRemaining.amount !== autoRem) {
         setIsRemainingManuallyEdited(true);
         setRemainingStr(
@@ -671,6 +704,9 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
     setTotalPriceStr(order.totalPrice > 0 ? formatMoneyInput(order.totalPrice) : '');
     setDepositStr(order.depositAmount > 0 ? formatMoneyInput(order.depositAmount) : '');
     setShippingStr(order.shippingFee > 0 ? formatMoneyInput(order.shippingFee) : '');
+    setShippingPayer(order.shippingPayer || 'customer');
+    setShippingPaymentMethod(order.shippingPaymentMethod || 'cash');
+    setPaymentShipping(order.paymentShipping);
     setDepositMethod(order.depositMethod || 'cash');
     setRemainingMethod(order.remainingMethod || 'cash');
     setDeliveryDate(order.deliveryDate || new Date().toISOString().slice(0, 10));
@@ -714,7 +750,8 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
     const autoRem = computeOrderRemaining(
       order.totalPrice || 0,
       order.shippingFee || 0,
-      order.depositAmount || 0
+      order.depositAmount || 0,
+      order.shippingPayer || 'customer'
     );
     const orderRem = order.paymentRemaining ? order.paymentRemaining.amount : order.remainingAmount;
     if (typeof orderRem === 'number' && orderRem !== autoRem) {
@@ -734,26 +771,35 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
   const totalPrice = parseMoneyInput(totalPriceStr);
   const depositAmount = parseMoneyInput(depositStr);
   const shippingFee = parseMoneyInput(shippingStr);
-  const autoRemainingAmount = computeOrderRemaining(totalPrice, shippingFee, depositAmount);
+  const autoRemainingAmount = computeOrderRemaining(
+    totalPrice,
+    shippingFee,
+    depositAmount,
+    shippingPayer
+  );
   const manualRemainingAmount = parseMoneyInput(remainingStr);
   const remainingAmount = isRemainingManuallyEdited ? manualRemainingAmount : autoRemainingAmount;
 
   useEffect(() => {
     if (isRemainingManuallyEdited) return;
-    const nextAuto = computeOrderRemaining(totalPrice, shippingFee, depositAmount);
+    const nextAuto = computeOrderRemaining(totalPrice, shippingFee, depositAmount, shippingPayer);
     const nextStr = nextAuto > 0 ? formatMoneyInput(nextAuto) : totalPrice > 0 ? '0' : '';
     setRemainingStr(nextStr);
     setPaymentRemaining((prev) => (prev ? { ...prev, amount: nextAuto } : prev));
-  }, [totalPrice, shippingFee, depositAmount, isRemainingManuallyEdited]);
+  }, [totalPrice, shippingFee, depositAmount, shippingPayer, isRemainingManuallyEdited]);
 
   const selectedBank = VIETNAMESE_BANKS.find((b) => b.id === selectedBankId) || VIETNAMESE_BANKS[0];
-  const usesTransfer = depositMethod === 'transfer' || remainingMethod === 'transfer';
+  const usesTransfer =
+    depositMethod === 'transfer' ||
+    remainingMethod === 'transfer' ||
+    shippingPaymentMethod === 'transfer';
 
   const validateLiveRules = (): Partial<Record<ValidationField, FieldValidationIssue>> => {
     const issues: Partial<Record<ValidationField, FieldValidationIssue>> = {};
     const amountIssues = validateOrderAmountRules({
       totalPrice,
       shippingFee,
+      shippingPayer,
       depositAmount,
       manualRemainingAmount,
       isRemainingManuallyEdited,
@@ -1264,6 +1310,26 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
       });
     }
 
+    const finalPaymentShipping: PaymentDetail | undefined =
+      shippingFee > 0
+        ? shippingPaymentMethod === 'transfer'
+          ? {
+              method: 'transfer',
+              amount: shippingFee,
+              bankName: paymentShipping?.bankName || selectedBank.shortName,
+              bankCode: paymentShipping?.bankCode || selectedBank.code,
+              bankLogo: paymentShipping?.bankLogo || selectedBank.logo,
+              accountNumber:
+                paymentShipping?.accountNumber || bankAccountNumber.trim() || savedBank.accountNumber,
+              accountName:
+                paymentShipping?.accountName ||
+                bankAccountOwner.trim() ||
+                savedBank.accountOwner ||
+                OWNER_IDENTITY.accountOwner,
+            }
+          : { method: 'cash', amount: shippingFee }
+        : undefined;
+
     const orderPayload: Omit<Order, 'id' | 'orderCode' | 'createdAt' | 'status'> = {
       customerName: customerName.trim() || 'Khách lẻ',
       phone: phone.trim() || '0900000000',
@@ -1274,6 +1340,9 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
       depositAmount: finalDepositAmount,
       depositMethod: finalDepositMethod,
       shippingFee,
+      shippingPayer,
+      shippingPaymentMethod,
+      paymentShipping: finalPaymentShipping,
       remainingAmount: finalRemainingAmount,
       remainingMethod: finalRemainingMethod,
       deliveryDate,
@@ -1781,7 +1850,7 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
               {renderFieldErrorBubble('depositAmount')}
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <label className="text-xs font-bold">Phí vận chuyển (₫)</label>
               <input
                 type="text"
@@ -1796,7 +1865,118 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
                 className="w-full min-h-[44px] px-3.5 text-sm font-mono font-bold tabular-nums app-input scroll-mt-16"
               />
               {shippingFee > 0 && (
-                <p className="text-xs font-mono app-text-muted">= {formatVND(shippingFee)}</p>
+                <p className="text-xs font-mono app-text-muted">
+                  = {formatVND(shippingFee)} ·{' '}
+                  {shippingPayer === 'owner'
+                    ? 'Chủ trả (không cộng vào tiền khách)'
+                    : 'Khách trả'}
+                </p>
+              )}
+
+              <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShippingPayer('customer')}
+                  className={`min-h-[36px] px-2.5 rounded-xl text-[11px] font-extrabold border transition cursor-pointer ${
+                    shippingPayer === 'customer'
+                      ? 'bg-gradient-to-r from-violet-600 to-purple-600 text-white border-purple-300 shadow'
+                      : 'app-card-muted border-white/60 hover:bg-white/50'
+                  }`}
+                >
+                  Khách trả
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShippingPayer('owner')}
+                  className={`min-h-[36px] px-2.5 rounded-xl text-[11px] font-extrabold border transition cursor-pointer ${
+                    shippingPayer === 'owner'
+                      ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-white border-amber-200 shadow'
+                      : 'app-card-muted border-white/60 hover:bg-white/50'
+                  }`}
+                >
+                  Chủ trả
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShippingPaymentMethod('cash');
+                    setPaymentShipping({ method: 'cash', amount: shippingFee });
+                  }}
+                  className={`min-h-[36px] px-2.5 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                    shippingPaymentMethod === 'cash'
+                      ? 'bg-emerald-600 text-white border-emerald-200 shadow'
+                      : 'app-card-muted border-white/60 hover:bg-white/50'
+                  }`}
+                >
+                  Tiền mặt
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShippingPaymentMethod('transfer');
+                    setPaymentShipping({
+                      method: 'transfer',
+                      amount: shippingFee,
+                      bankName: selectedBank.shortName,
+                      bankCode: selectedBank.code,
+                      bankLogo: selectedBank.logo,
+                      accountNumber: bankAccountNumber || savedBank.accountNumber,
+                      accountName: bankAccountOwner || savedBank.accountOwner,
+                    });
+                  }}
+                  className={`min-h-[36px] px-2.5 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                    shippingPaymentMethod === 'transfer'
+                      ? 'bg-sky-600 text-white border-sky-200 shadow'
+                      : 'app-card-muted border-white/60 hover:bg-white/50'
+                  }`}
+                >
+                  Chuyển khoản
+                </button>
+              </div>
+
+              {shippingPaymentMethod === 'transfer' && (
+                <div className="app-card-muted p-2.5 rounded-xl space-y-2 border border-sky-300/60">
+                  <div className="flex items-center gap-2">
+                    <BankLogoBadge
+                      logo={selectedBank.logo}
+                      name={selectedBank.shortName}
+                      code={selectedBank.code}
+                      size="sm"
+                    />
+                    <select
+                      value={selectedBankId}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        setSelectedBankId(nextId);
+                        const nb = VIETNAMESE_BANKS.find((b) => b.id === nextId) || selectedBank;
+                        setPaymentShipping({
+                          method: 'transfer',
+                          amount: shippingFee,
+                          bankName: nb.shortName,
+                          bankCode: nb.code,
+                          bankLogo: nb.logo,
+                          accountNumber: bankAccountNumber || savedBank.accountNumber,
+                          accountName: bankAccountOwner || savedBank.accountOwner,
+                        });
+                      }}
+                      className="flex-1 min-w-0 min-h-[34px] px-2 text-xs font-bold app-input"
+                      aria-label="Chọn ngân hàng thanh toán phí vận chuyển"
+                    >
+                      {VIETNAMESE_BANKS.map((bank) => (
+                        <option key={bank.id} value={bank.id}>
+                          {bank.shortName} — {bank.fullName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <p className="text-[10.5px] font-mono app-text-muted truncate">
+                    STK: {bankAccountNumber || savedBank.accountNumber} ·{' '}
+                    {bankAccountOwner || savedBank.accountOwner}
+                  </p>
+                </div>
               )}
             </div>
 
@@ -1809,7 +1989,12 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
                     onClick={() => {
                       setIsRemainingManuallyEdited(false);
                       setBypassedValidation(false);
-                      const nextAuto = computeOrderRemaining(totalPrice, shippingFee, depositAmount);
+                      const nextAuto = computeOrderRemaining(
+                        totalPrice,
+                        shippingFee,
+                        depositAmount,
+                        shippingPayer
+                      );
                       setRemainingStr(nextAuto > 0 ? formatMoneyInput(nextAuto) : totalPrice > 0 ? '0' : '');
                       setPaymentRemaining((prev) => (prev ? { ...prev, amount: nextAuto } : prev));
                       setFieldIssues((prev) => ({ ...prev, paymentSplit: undefined }));
@@ -2090,7 +2275,7 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
                   <div
                     key={order.id}
                     {...getCardHandlers(order)}
-                    className={`app-card-muted p-3.5 space-y-2 touch-callout-none transition-all duration-200 cursor-pointer ${
+                    className={`app-card-muted p-3 touch-callout-none transition-all duration-200 cursor-pointer flex items-stretch gap-3 ${
                       isPressing
                         ? 'scale-[0.98] ring-2 ring-purple-400/70'
                         : isBubbleOpen
@@ -2098,27 +2283,50 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
                           : ''
                     }`}
                   >
-                    <div className="flex items-center justify-between text-xs app-text-muted">
-                      <span className="font-mono font-bold">#{order.orderCode}</span>
-                      <span>
-                        {order.deliveryDate ||
-                          new Date(order.createdAt).toLocaleDateString('vi-VN')}
-                      </span>
+                    <div className="w-16 h-24 rounded-xl overflow-hidden shrink-0 bg-white/50 dark:bg-slate-800/60 border border-white/75 flex items-center justify-center self-center">
+                      {order.productImage ? (
+                        <img
+                          src={order.productImage}
+                          alt={order.productName}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Icon3D name="orders" size={32} />
+                      )}
                     </div>
-                    <p className="font-bold text-sm">{order.customerName}</p>
-                    <p className="text-xs app-text-muted truncate">{order.productName}</p>
-                    <div className="flex items-center justify-between pt-1">
-                      <span className="text-sm font-extrabold font-mono tabular-nums text-purple-700 dark:text-purple-300">
-                        {formatVND(order.totalPrice)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onPreviewOrder(order)}
-                        className="btn-glass-3d min-h-[38px] px-3.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Icon3D name="print" size={28} />
-                        <span>In phiếu</span>
-                      </button>
+
+                    <div className="min-w-0 flex-1 flex flex-col justify-between gap-1.5">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center justify-between gap-2 text-[11px] app-text-muted">
+                          <span className="font-mono font-bold truncate">#{order.orderCode}</span>
+                          <span className="shrink-0">
+                            {order.deliveryDate ||
+                              new Date(order.createdAt).toLocaleDateString('vi-VN')}
+                          </span>
+                        </div>
+                        <p className="font-extrabold text-sm truncate">{order.customerName}</p>
+                        <p className="text-xs app-text-muted truncate">{order.productName}</p>
+                        {order.shippingFee > 0 && (
+                          <p className="text-[10.5px] app-text-muted truncate">
+                            Ship {formatVND(order.shippingFee)} ·{' '}
+                            {order.shippingPayer === 'owner' ? 'Chủ trả' : 'Khách trả'}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span className="text-sm font-extrabold font-mono tabular-nums whitespace-nowrap text-purple-700 dark:text-purple-300">
+                          {formatVND(order.totalPrice)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onPreviewOrder(order)}
+                          className="btn-glass-3d min-h-[36px] px-3 text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
+                        >
+                          <Icon3D name="print" size={28} />
+                          <span>In phiếu</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -2164,7 +2372,8 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
             const expectedAuto = computeOrderRemaining(
               totalPrice,
               shippingFee,
-              paymentDeposit ? paymentDeposit.amount : depositAmount
+              paymentDeposit ? paymentDeposit.amount : depositAmount,
+              shippingPayer
             );
             if (detail.amount !== expectedAuto) {
               setIsRemainingManuallyEdited(true);

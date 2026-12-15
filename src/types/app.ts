@@ -53,6 +53,8 @@ export interface Order {
   depositAmount: number;
   depositMethod: PaymentMethod;
   shippingFee: number;
+  shippingPayer?: 'customer' | 'owner';
+  shippingPaymentMethod?: PaymentMethod;
   remainingAmount: number;
   remainingMethod: RemainingMethod;
   deliveryDate: string;
@@ -62,6 +64,7 @@ export interface Order {
   bankAccountOwner?: string;
   paymentDeposit?: PaymentDetail;
   paymentRemaining?: PaymentDetail;
+  paymentShipping?: PaymentDetail;
   warranty?: string;
   notes?: string;
   createdAt: string;
@@ -380,6 +383,7 @@ export interface AppSettings {
   shakeAndPowerFallbackEnabled?: boolean;
   lockScreenPermissionsDone?: boolean;
   tingSoundEnabled?: boolean;
+  pocketSensorEnabled?: boolean;
   antiSelfAudioEnabled?: boolean;
   assistantVolume: number;
   mediaVolume: number;

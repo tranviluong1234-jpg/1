@@ -29,17 +29,20 @@ export interface TransferMismatchWarning {
 export function computeOrderRemaining(
   totalPrice: number,
   shippingFee: number,
-  depositAmount: number
+  depositAmount: number,
+  shippingPayer: 'customer' | 'owner' = 'customer'
 ): number {
   const safeTotal = Number.isFinite(totalPrice) ? Math.max(0, totalPrice) : 0;
   const safeShip = Number.isFinite(shippingFee) ? Math.max(0, shippingFee) : 0;
   const safeDep = Number.isFinite(depositAmount) ? Math.max(0, depositAmount) : 0;
-  return Math.max(0, safeTotal + safeShip - safeDep);
+  const customerShip = shippingPayer === 'owner' ? 0 : safeShip;
+  return Math.max(0, safeTotal + customerShip - safeDep);
 }
 
 export function validateOrderAmountRules(params: {
   totalPrice: number;
   shippingFee: number;
+  shippingPayer?: 'customer' | 'owner';
   depositAmount: number;
   manualRemainingAmount: number;
   isRemainingManuallyEdited: boolean;
@@ -47,14 +50,17 @@ export function validateOrderAmountRules(params: {
   paymentRemaining?: PaymentDetail;
 }): Partial<Record<'depositAmount' | 'paymentSplit', OrderFieldIssue>> {
   const issues: Partial<Record<'depositAmount' | 'paymentSplit', OrderFieldIssue>> = {};
-  const expectedTotal = Math.max(0, params.totalPrice) + Math.max(0, params.shippingFee);
+  const shipPayer = params.shippingPayer || 'customer';
+  const customerShip = shipPayer === 'owner' ? 0 : Math.max(0, params.shippingFee);
+  const expectedTotal = Math.max(0, params.totalPrice) + customerShip;
   const effectiveDep = params.paymentDeposit
     ? Math.max(0, params.paymentDeposit.amount)
     : Math.max(0, params.depositAmount);
   const autoRemaining = computeOrderRemaining(
     params.totalPrice,
     params.shippingFee,
-    effectiveDep
+    effectiveDep,
+    shipPayer
   );
   const effectiveRem = params.paymentRemaining
     ? Math.max(0, params.paymentRemaining.amount)

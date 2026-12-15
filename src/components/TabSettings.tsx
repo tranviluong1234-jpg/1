@@ -2034,6 +2034,31 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
               />
             </div>
 
+            <div className="app-card-muted px-4 py-2.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <Icon3D name="mic" size={28} />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold">Trợ lý cảm biến bỏ túi</p>
+                  <p className="text-[10.5px] app-text-muted leading-snug">
+                    Úp túi tự tạm dừng mic chờ lệnh, vẫn đọc thông báo
+                  </p>
+                </div>
+              </div>
+              <LiquidToggle
+                checked={settings.pocketSensorEnabled === true}
+                onChange={() => {
+                  const next = settings.pocketSensorEnabled !== true;
+                  onUpdateSettings({ pocketSensorEnabled: next });
+                  onSpeakText(
+                    next
+                      ? 'Đã bật trợ lý cảm biến bỏ túi, bỏ túi sẽ tạm dừng nghe lệnh và vẫn đọc thông báo'
+                      : 'Đã tắt trợ lý cảm biến bỏ túi'
+                  );
+                }}
+                ariaLabel="Bật hoặc tắt trợ lý cảm biến bỏ túi"
+              />
+            </div>
+
             <div className="app-card-muted px-4 py-2.5 flex items-center gap-3">
               <Icon3D name="music" size={28} />
               <span className="text-xs font-bold">Chống nhận nhầm nhạc của mình</span>

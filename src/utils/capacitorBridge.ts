@@ -96,11 +96,20 @@ export interface ViLuongBridgePlugin {
   setLockScreenAssistantConfig: (options: {
     enabled: boolean;
     wakeMicEnabled?: boolean;
+    tingSoundEnabled?: boolean;
+    pocketSensorEnabled?: boolean;
     sensitivityBoost?: number;
     minNoiseDb?: number;
     silenceTimeoutMs?: number;
     customWakeWord?: string;
-  }) => Promise<{ ok: boolean; silenceTimeoutMs?: number; customWakeWord?: string; wakeMicEnabled?: boolean }>;
+  }) => Promise<{
+    ok: boolean;
+    silenceTimeoutMs?: number;
+    customWakeWord?: string;
+    wakeMicEnabled?: boolean;
+    tingSoundEnabled?: boolean;
+    pocketSensorEnabled?: boolean;
+  }>;
   showLockScreenOverlay: (options: { visible: boolean }) => Promise<{ shown: boolean }>;
   showFloatingBubble: (options: {
     visible?: boolean;
@@ -336,6 +345,44 @@ export interface ViLuongBridgePlugin {
     targetTab?: string;
     key?: string;
   }) => Promise<{ posted: boolean }>;
+  nativeFetchLottery?: (options: {
+    region?: 'mb' | 'mt' | 'mn';
+  }) => Promise<{
+    ok: boolean;
+    region?: 'mb' | 'mt' | 'mn';
+    regionLabel?: string;
+    title?: string;
+    summaryText?: string;
+    sourceUrl?: string;
+    items?: Array<{ title: string; description: string; link: string; pubDate?: string }>;
+    error?: string;
+  }>;
+  nativeWebSearch?: (options: {
+    query: string;
+    limit?: number;
+  }) => Promise<{
+    ok: boolean;
+    summary?: string;
+    results: Array<{
+      title: string;
+      url: string;
+      domain: string;
+      snippet?: string;
+      sourcePlatform: 'web' | 'shopee' | 'lazada' | 'tiktok' | 'sendo' | 'youtube' | 'other';
+    }>;
+    error?: string;
+  }>;
+  printWifiEscPos?: (options: {
+    host: string;
+    port?: number;
+    text: string;
+  }) => Promise<{ printed: boolean; error?: string }>;
+  printDocumentWithAndroid?: (options: {
+    title: string;
+    mimeType: string;
+    base64Data?: string;
+    htmlContent?: string;
+  }) => Promise<{ started: boolean; error?: string }>;
   addListener: (
     eventName:
       | 'nativeNotification'
@@ -352,6 +399,7 @@ export interface ViLuongBridgePlugin {
       | 'nativeSpeechEnd'
       | 'nativeSpeechState'
       | 'nativeMediaAction'
+      | 'nativeKeyboardChange'
       | 'nativeOpenTab',
     listenerFunc: (data: any) => void
   ) => Promise<PluginListenerHandle>;
@@ -1545,5 +1593,84 @@ export async function nativeShowNotification(options: {
     return Boolean(res?.posted);
   } catch {
     return false;
+  }
+}
+
+export async function nativeFetchLottery(region: 'mb' | 'mt' | 'mn' = 'mb'): Promise<{
+  ok: boolean;
+  region?: 'mb' | 'mt' | 'mn';
+  regionLabel?: string;
+  title?: string;
+  summaryText?: string;
+  sourceUrl?: string;
+  error?: string;
+  items?: Array<{ title: string; link: string; description: string; pubDate?: string }>;
+} | null> {
+  if (!isNativeAndroid() || !ViLuongBridge?.nativeFetchLottery) return null;
+  try {
+    return await ViLuongBridge.nativeFetchLottery({ region });
+  } catch {
+    return null;
+  }
+}
+
+export async function nativeWebSearch(
+  query: string,
+  limit = 8
+): Promise<{
+  ok: boolean;
+  summary?: string;
+  results: Array<{
+    title: string;
+    url: string;
+    domain: string;
+    snippet?: string;
+    sourcePlatform: 'web' | 'shopee' | 'lazada' | 'tiktok' | 'sendo' | 'youtube' | 'other';
+  }>;
+  error?: string;
+} | null> {
+  const clean = (query || '').trim();
+  if (!clean || !isNativeAndroid() || !ViLuongBridge?.nativeWebSearch) return null;
+  try {
+    return await ViLuongBridge.nativeWebSearch({ query: clean, limit });
+  } catch {
+    return null;
+  }
+}
+
+export async function nativePrintWifiEscPos(options: {
+  host: string;
+  port?: number;
+  text: string;
+}): Promise<{ printed: boolean; error?: string }> {
+  if (!isNativeAndroid() || !ViLuongBridge?.printWifiEscPos) {
+    return { printed: false, error: 'Cần chạy trên Android APK để in trực tiếp qua Wi-Fi TCP 9100.' };
+  }
+  try {
+    return await ViLuongBridge.printWifiEscPos(options);
+  } catch (err) {
+    return {
+      printed: false,
+      error: err instanceof Error ? err.message : 'Lỗi gửi lệnh in Wi-Fi.',
+    };
+  }
+}
+
+export async function nativePrintDocumentWithAndroid(options: {
+  title: string;
+  mimeType: string;
+  base64Data?: string;
+  htmlContent?: string;
+}): Promise<{ started: boolean; error?: string }> {
+  if (!isNativeAndroid() || !ViLuongBridge?.printDocumentWithAndroid) {
+    return { started: false, error: 'Android PrintManager chỉ hoạt động trên ứng dụng Android.' };
+  }
+  try {
+    return await ViLuongBridge.printDocumentWithAndroid(options);
+  } catch (err) {
+    return {
+      started: false,
+      error: err instanceof Error ? err.message : 'Không mở được trình in Android.',
+    };
   }
 }

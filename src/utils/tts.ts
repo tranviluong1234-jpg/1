@@ -2,7 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Preferences } from '@capacitor/preferences';
 import { AppSettings, Order, VoicePersonaId } from '../types/app';
-import { setGlobalSelfAudioState } from './assistantEngine';
+import { getGlobalTingEnabled, setGlobalSelfAudioState } from './assistantEngine';
 import {
   getBridge,
   isNativeAndroid,
@@ -1508,7 +1508,7 @@ export async function previewVoicePersona(
 }
 
 export function playTingChime(enabled = true) {
-  if (!enabled || typeof window === 'undefined') return;
+  if (!enabled || !getGlobalTingEnabled() || typeof window === 'undefined') return;
   if (!audioTaskManager.canPlayListeningTing('ting_chime')) return;
   try {
     const AudioCtx =
@@ -1574,7 +1574,12 @@ export function buildOrderReadBackSegments(order: Order): string[] {
     );
   }
   if (order.shippingFee > 0) {
-    segments.push(`Phí vận chuyển ${formatVNMoneySpeech(order.shippingFee)}`);
+    const payerText = order.shippingPayer === 'owner' ? 'chủ shop chịu' : 'khách trả';
+    const shipPayText =
+      order.shippingPaymentMethod === 'transfer' ? 'chuyển khoản' : 'tiền mặt';
+    segments.push(
+      `Phí vận chuyển ${formatVNMoneySpeech(order.shippingFee)}, ${payerText}, thanh toán ${shipPayText}`
+    );
   }
   segments.push(
     order.remainingAmount > 0

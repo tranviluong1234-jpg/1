@@ -11,7 +11,7 @@ import {
   searchMachineCatalog,
   suggestMachineComboOffline,
 } from '../data/machineCatalog';
-import { getBridge, isNativeAndroid } from './capacitorBridge';
+import { getBridge, isNativeAndroid, nativeFetchLottery, nativeWebSearch } from './capacitorBridge';
 import { formatVND } from './format';
 import { osmReverseGeocode } from './osmRouting';
 import { loadServiceApiKeys } from '../services/serviceKeys';
@@ -726,13 +726,22 @@ function buildSoftTingWavUrl(): string {
 }
 
 let lastTingPlayedAtMs = 0;
+let globalTingEnabled = true;
+
+export function setGlobalTingEnabled(enabled: boolean): void {
+  globalTingEnabled = enabled !== false;
+}
+
+export function getGlobalTingEnabled(): boolean {
+  return globalTingEnabled;
+}
 
 export function playTingSound(
   enabled = true,
   volumePercent = 70,
   reason = 'bắt đầu nghe'
 ): void {
-  if (!enabled || volumePercent <= 0) return;
+  if (!enabled || !globalTingEnabled || volumePercent <= 0) return;
   if (globalSelfAudioState.isSpeakingOutput) return;
   const now = Date.now();
   if (now - lastTingPlayedAtMs < 2000) {
@@ -827,6 +836,15 @@ export function buildShoppingItemsForProduct(productQuery: string): AssistantSho
       deepLink: `snssdk1128://search?keyword=${q}`,
       fallbackWeb: `https://www.tiktok.com/search?q=${q}`,
       badgeColor: '#111827',
+    },
+    {
+      store: 'Sendo',
+      title: `${clean} — Sendo Shop Uy Tín`,
+      price: `Tham khảo từ ${refLow} — Mã giảm giá`,
+      image: '/src/assets/images/machine_postbed_sewing_1796673001911.jpg',
+      deepLink: `sendo://search?q=${q}`,
+      fallbackWeb: `https://www.sendo.vn/tim-kiem?q=${q}`,
+      badgeColor: '#E5101D',
     },
   ];
 }
@@ -2103,3 +2121,276 @@ export function buildPlaceCardsFromQuery(
     },
   ];
 }
+
+export function detectLotteryRegion(rawText: string): 'mb' | 'mt' | 'mn' {
+  const norm = stripAccentsLower(rawText);
+  if (
+    norm.includes('mien bac') ||
+    norm.includes('xsmb') ||
+    norm.includes('ha noi') ||
+    norm.includes('thu do') ||
+    norm.includes('quang ninh') ||
+    norm.includes('hai phong') ||
+    norm.includes('bac ninh')
+  ) {
+    return 'mb';
+  }
+  if (
+    norm.includes('mien trung') ||
+    norm.includes('xsmt') ||
+    norm.includes('da nang') ||
+    norm.includes('khanh hoa') ||
+    norm.includes('binh dinh') ||
+    norm.includes('quang nam') ||
+    norm.includes('hue')
+  ) {
+    return 'mt';
+  }
+  return 'mn';
+}
+
+export function isLotteryQuery(rawText: string): boolean {
+  const norm = stripAccentsLower(rawText);
+  return (
+    norm.includes('xo so') ||
+    norm.includes('ket qua xo so') ||
+    norm.includes('kqxs') ||
+    norm.includes('xsmb') ||
+    norm.includes('xsmn') ||
+    norm.includes('xsmt') ||
+    norm.includes('ve so') ||
+    norm.includes('so xo') ||
+    norm.includes('giai dac biet')
+  );
+}
+
+export async function fetchLotteryDirect(rawText: string): Promise<{
+  ok: boolean;
+  region: 'mb' | 'mt' | 'mn';
+  title: string;
+  summary: string;
+  webUrl: string;
+  items: Array<{ title: string; description: string; link: string; pubDate?: string }>;
+}> {
+  const region = detectLotteryRegion(rawText);
+  const regionLabel =
+    region === 'mb' ? 'Miền Bắc (XSMB)' : region === 'mt' ? 'Miền Trung (XSMT)' : 'Miền Nam (XSMN)';
+  const webUrl = `https://xskt.com.vn/xs${region}/`;
+
+  if (isNativeAndroid()) {
+    try {
+      const nativeRes = await nativeFetchLottery(region);
+      if (nativeRes?.ok && Array.isArray(nativeRes.items) && nativeRes.items.length > 0) {
+        const lines = nativeRes.items
+          .slice(0, 3)
+          .map((it) => `• ${it.title}: ${it.description}`)
+          .join('\n');
+        return {
+          ok: true,
+          region,
+          title: nativeRes.title || `Kết quả Xổ số ${regionLabel}`,
+          summary: `[Luồng xổ số · ${regionLabel}]\n${lines}`,
+          webUrl: nativeRes.items[0]?.link || webUrl,
+          items: nativeRes.items,
+        };
+      }
+    } catch {
+      // fallback to server endpoint
+    }
+  }
+
+  try {
+    const res = await fetchWithTimeout(resolveApiUrl(`/api/lottery?region=${region}`), {}, 10000);
+    if (res.ok) {
+      const data = (await res.json()) as {
+        ok?: boolean;
+        title?: string;
+        items?: Array<{ title: string; description: string; link: string; pubDate?: string }>;
+      };
+      if (data?.ok && Array.isArray(data.items) && data.items.length > 0) {
+        const lines = data.items
+          .slice(0, 3)
+          .map((it) => `• ${it.title}: ${it.description}`)
+          .join('\n');
+        return {
+          ok: true,
+          region,
+          title: data.title || `Kết quả Xổ số ${regionLabel}`,
+          summary: `[Luồng xổ số · ${regionLabel}]\n${lines}`,
+          webUrl: data.items[0]?.link || webUrl,
+          items: data.items,
+        };
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return {
+    ok: false,
+    region,
+    title: `Xổ số ${regionLabel}`,
+    summary: `[Luồng xổ số · Dự phòng] Chưa tải được bảng kết quả trực tiếp lúc này. Anh Lương bấm mở trang XSKT bên dưới để xem bảng dò số ${regionLabel} mới nhất nhé.`,
+    webUrl,
+    items: [],
+  };
+}
+
+export function isProductLookupQuery(rawText: string): boolean {
+  const norm = stripAccentsLower(rawText);
+  if (norm.includes('tao don') || norm.includes('in don') || norm.includes('xoa don')) {
+    return false;
+  }
+  return (
+    norm.includes('shopee') ||
+    norm.includes('tiktok') ||
+    norm.includes('lazada') ||
+    norm.includes('tiki') ||
+    norm.includes('sendo') ||
+    norm.includes('gia bao nhieu') ||
+    norm.includes('check gia') ||
+    norm.includes('kiem tra gia') ||
+    norm.includes('san pham') ||
+    Boolean(detectSemanticShoppingOffline(rawText))
+  );
+}
+
+export async function fetchProductSearchDirect(rawText: string): Promise<{
+  ok: boolean;
+  query: string;
+  summary: string;
+  shoppingItems: AssistantShoppingItem[];
+  webResults: Array<{ title: string; url: string; domain: string; snippet?: string }>;
+}> {
+  const cleaned =
+    rawText
+      .replace(/^(?:tìm mua|muốn mua|cần mua|chỗ nào bán|tìm sản phẩm|check giá|kiểm tra giá|tra giá|tìm|mua)\s*/i, '')
+      .replace(/\s*(?:trên shopee|trên lazada|trên tiki|trên tiktok|trên sendo|giá bao nhiêu)\s*/gi, ' ')
+      .replace(/[?？]+$/, '')
+      .trim() || rawText.trim();
+
+  const shoppingItems = buildShoppingItemsForProduct(cleaned);
+  let webResults: Array<{ title: string; url: string; domain: string; snippet?: string }> = [];
+  let webSummary = '';
+
+  if (isNativeAndroid()) {
+    try {
+      const nativeRes = await nativeWebSearch(`${cleaned} giá bán shopee lazada tiki`, 6);
+      if (nativeRes?.ok && Array.isArray(nativeRes.results)) {
+        webResults = nativeRes.results.slice(0, 5);
+        webSummary = nativeRes.summary || '';
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (webResults.length === 0) {
+    try {
+      const res = await fetchWithTimeout(
+        resolveApiUrl(`/api/products/search?q=${encodeURIComponent(cleaned)}`),
+        {},
+        10000
+      );
+      if (res.ok) {
+        const data = (await res.json()) as {
+          webSummary?: string;
+          results?: Array<{ title: string; url: string; domain: string; snippet?: string }>;
+          marketplaces?: Array<{ store: string; url: string }>;
+        };
+        if (Array.isArray(data.results)) {
+          webResults = data.results.slice(0, 5);
+        }
+        webSummary = data.webSummary || '';
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const lines = webResults
+    .slice(0, 3)
+    .map((r) => `• ${r.title} (${r.domain})${r.snippet ? `: ${r.snippet}` : ''}`)
+    .join('\n');
+
+  const summary = lines
+    ? `[Luồng sản phẩm] Kết quả tìm "${cleaned}" trên Shopee, TikTok Shop, Lazada, Tiki, Sendo:\n${lines}`
+    : webSummary
+      ? `[Luồng sản phẩm] ${webSummary}`
+      : `[Luồng sản phẩm] Em đã tạo liên kết tìm nhanh "${cleaned}" trên cả 5 sàn Shopee, TikTok Shop, Lazada, Tiki, Sendo bên dưới để anh mở xem giá trực tiếp (không cần API Key AI).`;
+
+  return {
+    ok: webResults.length > 0 || shoppingItems.length > 0,
+    query: cleaned,
+    summary,
+    shoppingItems,
+    webResults,
+  };
+}
+
+export async function fetchGeneralWebFallback(rawText: string): Promise<{
+  ok: boolean;
+  summary: string;
+  results: Array<{ title: string; url: string; domain: string; snippet?: string }>;
+  fallbackUrl: string;
+}> {
+  const clean = rawText.trim();
+  const fallbackUrl = `https://www.google.com/search?q=${encodeURIComponent(clean)}`;
+
+  if (isNativeAndroid()) {
+    try {
+      const nativeRes = await nativeWebSearch(clean, 6);
+      if (nativeRes?.ok && Array.isArray(nativeRes.results) && nativeRes.results.length > 0) {
+        const topLines = nativeRes.results
+          .slice(0, 3)
+          .map((r) => `• ${r.title}${r.snippet ? `: ${r.snippet}` : ''}`)
+          .join('\n');
+        return {
+          ok: true,
+          summary: `[Dự phòng · Tra cứu trực tiếp]\n${nativeRes.summary || topLines}`,
+          results: nativeRes.results.slice(0, 5),
+          fallbackUrl: nativeRes.results[0]?.url || fallbackUrl,
+        };
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  try {
+    const res = await fetchWithTimeout(
+      resolveApiUrl(`/api/browser/search?q=${encodeURIComponent(clean)}`),
+      {},
+      10000
+    );
+    if (res.ok) {
+      const data = (await res.json()) as {
+        webSummary?: string;
+        webResults?: Array<{ title: string; url: string; domain: string; snippet?: string }>;
+      };
+      const items = Array.isArray(data.webResults) ? data.webResults.slice(0, 5) : [];
+      if (data.webSummary || items.length > 0) {
+        const topLines = items
+          .slice(0, 3)
+          .map((r) => `• ${r.title}${r.snippet ? `: ${r.snippet}` : ''}`)
+          .join('\n');
+        return {
+          ok: true,
+          summary: `[Dự phòng · Tra cứu trực tiếp]\n${data.webSummary || topLines}`,
+          results: items,
+          fallbackUrl: items[0]?.url || fallbackUrl,
+        };
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return {
+    ok: false,
+    summary: `[Dự phòng] Hiện chưa lấy được tóm tắt nhanh. Anh bấm mở trang web trực tiếp bên dưới để xem ngay kết quả cho "${clean}".`,
+    results: [],
+    fallbackUrl,
+  };
+}
+

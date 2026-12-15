@@ -13,6 +13,10 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
@@ -49,6 +53,8 @@ public class AiForegroundService extends Service {
     private static final String KEY_MIN_NOISE_DB = "min_noise_db";
     private static final String KEY_BUBBLE_TIMEOUT_MS = "bubble_silence_timeout_ms";
     private static final String KEY_CUSTOM_WAKE_WORD = "custom_wake_word";
+    private static final String KEY_TING_SOUND_ENABLED = "ting_sound_enabled";
+    private static final String KEY_POCKET_SENSOR_ENABLED = "pocket_sensor_enabled";
     public static volatile String customWakeWord = "OK trợ lý";
 
     public static final String EXTRA_FROM_BOOT = "vl_from_boot";
@@ -59,11 +65,14 @@ public class AiForegroundService extends Service {
 
     public static volatile boolean lockScreenAssistantEnabled = true;
     public static volatile boolean wakeWordMasterEnabled = true;
+    public static volatile boolean tingSoundEnabled = true;
+    public static volatile boolean pocketSensorEnabled = false;
     public static volatile int sensitivityBoostPercent = 0;
     public static volatile int minNoiseDb = 40;
     public static volatile long bubbleSilenceTimeoutMs = FloatingBubbleService.DEFAULT_SILENCE_TIMEOUT_MS;
 
     private static volatile boolean wakeListenerPaused = false;
+    private static volatile boolean wakePausedByPocket = false;
     private static volatile AiForegroundService activeService;
 
     private volatile boolean foregroundStarted = false;
@@ -75,9 +84,34 @@ public class AiForegroundService extends Service {
     private volatile boolean monitoringAudio = false;
     private volatile boolean wakeCheckInProgress = false;
     private Thread audioMonitorThread;
+    private SensorManager sensorManager;
+    private Sensor proximitySensor;
+    private boolean proximityListenerRegistered = false;
+    private final SensorEventListener pocketSensorListener = new SensorEventListener() {
+        @Override
+        public void onSensorChanged(SensorEvent event) {
+            if (!pocketSensorEnabled || event == null || event.sensor == null) return;
+            if (event.sensor.getType() != Sensor.TYPE_PROXIMITY) return;
+            float distance = event.values != null && event.values.length > 0 ? event.values[0] : 5f;
+            float maxRange = event.sensor.getMaximumRange();
+            boolean inPocket = distance < maxRange && distance < 3.0f;
+            if (wakePausedByPocket != inPocket) {
+                wakePausedByPocket = inPocket;
+                AudioCoordinator coord = AudioCoordinator.getInstance(AiForegroundService.this);
+                coord.setWakeListenerPaused(wakeListenerPaused || wakePausedByPocket || !wakeWordMasterEnabled);
+                if (inPocket) {
+                    wakeCheckInProgress = false;
+                }
+                syncWakeLockState();
+            }
+        }
+
+        @Override
+        public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+    };
 
     public static boolean isWakeWordListeningActive() {
-        return wakeWordMasterEnabled && !wakeListenerPaused;
+        return wakeWordMasterEnabled && !wakeListenerPaused && !wakePausedByPocket;
     }
 
     public static void loadConfig(Context context) {
@@ -86,6 +120,8 @@ public class AiForegroundService extends Service {
             SharedPreferences prefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
             lockScreenAssistantEnabled = prefs.getBoolean(KEY_LOCK_ENABLED, true);
             wakeWordMasterEnabled = prefs.getBoolean(KEY_WAKE_WORD_ENABLED, lockScreenAssistantEnabled);
+            tingSoundEnabled = prefs.getBoolean(KEY_TING_SOUND_ENABLED, true);
+            pocketSensorEnabled = prefs.getBoolean(KEY_POCKET_SENSOR_ENABLED, false);
             sensitivityBoostPercent = prefs.getInt(KEY_SENSITIVITY_BOOST, 0);
             minNoiseDb = prefs.getInt(KEY_MIN_NOISE_DB, 40);
             bubbleSilenceTimeoutMs = FloatingBubbleService.clampSilenceTimeout(
@@ -108,7 +144,7 @@ public class AiForegroundService extends Service {
         int noiseDb,
         long silenceTimeoutMs
     ) {
-        saveConfig(context, enabled, sensitivityBoost, noiseDb, silenceTimeoutMs, null, enabled);
+        saveConfig(context, enabled, sensitivityBoost, noiseDb, silenceTimeoutMs, null, enabled, tingSoundEnabled, pocketSensorEnabled);
     }
 
     public static void saveConfig(
@@ -119,7 +155,7 @@ public class AiForegroundService extends Service {
         long silenceTimeoutMs,
         String wakeWord
     ) {
-        saveConfig(context, enabled, sensitivityBoost, noiseDb, silenceTimeoutMs, wakeWord, enabled);
+        saveConfig(context, enabled, sensitivityBoost, noiseDb, silenceTimeoutMs, wakeWord, enabled, tingSoundEnabled, pocketSensorEnabled);
     }
 
     public static void saveConfig(
@@ -131,8 +167,27 @@ public class AiForegroundService extends Service {
         String wakeWord,
         boolean wakeMasterEnabled
     ) {
+        saveConfig(context, enabled, sensitivityBoost, noiseDb, silenceTimeoutMs, wakeWord, wakeMasterEnabled, tingSoundEnabled, pocketSensorEnabled);
+    }
+
+    public static void saveConfig(
+        Context context,
+        boolean enabled,
+        int sensitivityBoost,
+        int noiseDb,
+        long silenceTimeoutMs,
+        String wakeWord,
+        boolean wakeMasterEnabled,
+        boolean tingEnabled,
+        boolean pocketEnabled
+    ) {
         lockScreenAssistantEnabled = enabled;
         wakeWordMasterEnabled = wakeMasterEnabled;
+        tingSoundEnabled = tingEnabled;
+        pocketSensorEnabled = pocketEnabled;
+        if (!pocketEnabled) {
+            wakePausedByPocket = false;
+        }
         sensitivityBoostPercent = Math.max(-40, Math.min(80, sensitivityBoost));
         minNoiseDb = Math.max(20, Math.min(75, noiseDb));
         if (silenceTimeoutMs > 0L) {
@@ -148,6 +203,8 @@ public class AiForegroundService extends Service {
                 prefs.edit()
                     .putBoolean(KEY_LOCK_ENABLED, lockScreenAssistantEnabled)
                     .putBoolean(KEY_WAKE_WORD_ENABLED, wakeWordMasterEnabled)
+                    .putBoolean(KEY_TING_SOUND_ENABLED, tingSoundEnabled)
+                    .putBoolean(KEY_POCKET_SENSOR_ENABLED, pocketSensorEnabled)
                     .putInt(KEY_SENSITIVITY_BOOST, sensitivityBoostPercent)
                     .putInt(KEY_MIN_NOISE_DB, minNoiseDb)
                     .putLong(KEY_BUBBLE_TIMEOUT_MS, bubbleSilenceTimeoutMs)
@@ -157,13 +214,16 @@ public class AiForegroundService extends Service {
             }
         }
         AiForegroundService svc = activeService;
-        if (svc != null && !wakeMasterEnabled) {
-            svc.wakeCheckInProgress = false;
-            AudioCoordinator.getInstance(svc).setWakeListenerPaused(true);
-            svc.syncWakeLockState();
-        } else if (svc != null && wakeMasterEnabled && !FloatingBubbleService.isSessionActive()) {
-            AudioCoordinator.getInstance(svc).setWakeListenerPaused(wakeListenerPaused);
-            svc.syncWakeLockState();
+        if (svc != null) {
+            svc.syncPocketSensorRegistration();
+            if (!wakeMasterEnabled || wakePausedByPocket) {
+                svc.wakeCheckInProgress = false;
+                AudioCoordinator.getInstance(svc).setWakeListenerPaused(true);
+                svc.syncWakeLockState();
+            } else if (!FloatingBubbleService.isSessionActive()) {
+                AudioCoordinator.getInstance(svc).setWakeListenerPaused(wakeListenerPaused);
+                svc.syncWakeLockState();
+            }
         }
     }
 
@@ -386,7 +446,29 @@ public class AiForegroundService extends Service {
             }
         } catch (Exception ignored) {
         }
+        syncPocketSensorRegistration();
         syncWakeLockState();
+    }
+
+    private synchronized void syncPocketSensorRegistration() {
+        try {
+            if (sensorManager == null) {
+                sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
+                if (sensorManager != null) {
+                    proximitySensor = sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY);
+                }
+            }
+            if (sensorManager == null || proximitySensor == null) return;
+            if (pocketSensorEnabled && !proximityListenerRegistered) {
+                sensorManager.registerListener(pocketSensorListener, proximitySensor, SensorManager.SENSOR_DELAY_NORMAL);
+                proximityListenerRegistered = true;
+            } else if (!pocketSensorEnabled && proximityListenerRegistered) {
+                sensorManager.unregisterListener(pocketSensorListener);
+                proximityListenerRegistered = false;
+                wakePausedByPocket = false;
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private synchronized void syncWakeLockState() {
@@ -863,6 +945,14 @@ public class AiForegroundService extends Service {
         if (mainHandler != null) {
             mainHandler.removeCallbacksAndMessages(null);
         }
+        if (sensorManager != null && proximityListenerRegistered) {
+            try {
+                sensorManager.unregisterListener(pocketSensorListener);
+            } catch (Exception ignored) {
+            }
+            proximityListenerRegistered = false;
+        }
+        wakePausedByPocket = false;
         setWakeListenerPaused(false);
         FloatingBubbleService.dismissSession(this, 0L);
         if (wakeLock != null && wakeLock.isHeld()) {
